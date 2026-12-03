@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>UniQuest prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+/*
+VOICE: playful, soft, kid-friendly
+IDEA: a toy-box island seen through a shell-framed HUD
+PICTURE: the live 3D island fills the screen
+COLOUR and TYPE: pastel pink, lilac and sea teal; Baloo 2
+LAYOUT: full-screen canvas, pills top-left, touch controls in the bottom corners
+*/
+:root{color-scheme:light;--pink:#ff8fc4;--lilac:#b99cff;--sea:#33b4d3;--ink:#3a2d5c}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#c7e8ff;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{font:600 16px/1.3 'Baloo 2',system-ui,sans-serif;color:var(--ink)}
+#app{position:fixed;inset:0}
+#app canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;top:max(12px,env(safe-area-inset-top));left:12px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none;z-index:5}
+.pill{background:rgba(255,255,255,.88);border-radius:999px;padding:6px 14px 4px;box-shadow:0 3px 0 rgba(58,45,92,.15);display:flex;align-items:center;gap:8px}
+.pill b{font-weight:800}
+#shells svg{width:22px;height:22px}
+#shells.pop{animation:pop .5s}
+@keyframes pop{40%{transform:scale(1.25)}}
+#form::before{content:"";width:12px;height:12px;border-radius:50%;background:var(--pink)}
+#form[data-f="1"]::before{background:linear-gradient(135deg,var(--sea),var(--lilac))}
+#title{position:fixed;top:max(12px,env(safe-area-inset-top));right:14px;font-weight:800;font-size:22px;color:#fff;text-shadow:0 2px 0 var(--lilac),0 3px 8px rgba(58,45,92,.25);pointer-events:none;z-index:5}
+#title small{display:block;font-size:13px;text-align:right;color:var(--ink);text-shadow:none;opacity:.7;font-weight:600}
+#toast{position:fixed;left:50%;top:22%;transform:translate(-50%,-10px);max-width:min(88vw,520px);text-align:center;background:linear-gradient(135deg,#fff,#ffeaf6);border-radius:20px;padding:10px 20px 8px;font-size:19px;box-shadow:0 4px 0 rgba(185,156,255,.5),0 10px 24px rgba(58,45,92,.18);opacity:0;transition:opacity .35s,transform .35s;pointer-events:none;z-index:6}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#obj{display:none;position:fixed;top:calc(max(12px,env(safe-area-inset-top)) + 46px);left:12px;max-width:min(70vw,420px);background:rgba(58,45,92,.82);color:#fff;border-radius:14px;padding:6px 14px 4px;font-size:15px;pointer-events:none;z-index:5}
+#obj.on{display:block}
+#obj::before{content:"Goal";display:block;font-size:12px;opacity:.7}
+#prompt{position:fixed;left:50%;bottom:52px;transform:translateX(-50%);background:var(--lilac);color:#fff;border-radius:999px;padding:6px 18px 4px;font-weight:800;opacity:0;transition:opacity .2s;pointer-events:none;z-index:5}
+#prompt.on{opacity:1}
+body.touch #prompt{display:none}
+#dlg{position:fixed;left:50%;bottom:max(18px,env(safe-area-inset-bottom));transform:translate(-50%,20px);width:min(92vw,640px);background:#fff;border-radius:22px;padding:14px 20px 12px;box-shadow:0 5px 0 rgba(185,156,255,.6),0 14px 30px rgba(58,45,92,.25);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;z-index:20;cursor:pointer}
+#dlg.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+#dlgWho{display:inline-block;font-weight:800;font-size:15px;color:#fff;background:var(--lilac);border-radius:999px;padding:2px 12px 0;margin-bottom:4px}
+#dlgWho[data-who="pip"]{background:#f5b83d}#dlgWho[data-who="gus"]{background:#6c8fd6}#dlgWho[data-who="shelby"]{background:#3fb39a}#dlgWho[data-who="professor"]{background:#e8734f}
+#dlgText{font-size:19px;line-height:1.35}
+#dlg small{display:block;text-align:right;font-size:13px;opacity:.55}
+#help{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(255,255,255,.8);border-radius:999px;padding:5px 16px 3px;font-size:14px;white-space:nowrap;pointer-events:none;z-index:5}
+body.touch #help{display:none}
+#stickZone,#btns{display:none}
+body.touch #stickZone{display:block;position:fixed;left:0;bottom:0;width:45vw;height:55vh;z-index:4;touch-action:none}
+#stickBase{position:absolute;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;background:rgba(255,255,255,.35);border:3px solid rgba(255,255,255,.8);opacity:0;transition:opacity .15s;left:110px;top:calc(100% - 130px)}
+body.touch #stickBase{opacity:.55}
+#stickBase.on{opacity:1!important}
+#stickKnob{position:absolute;left:50%;top:50%;width:56px;height:56px;margin:-28px;border-radius:50%;background:linear-gradient(135deg,#fff,#ffd6ec);box-shadow:0 3px 0 rgba(185,156,255,.6)}
+body.touch #btns{display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;gap:12px;align-items:end;position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(24px,env(safe-area-inset-bottom));z-index:5}
+#bHorn{grid-column:1;grid-row:2;background:linear-gradient(135deg,#d9c6ff,var(--lilac));width:80px!important;height:80px!important;font-size:16px!important}
+#btns button{font:800 18px 'Baloo 2',system-ui,sans-serif;color:#fff;border:0;border-radius:50%;width:92px;height:92px;touch-action:none;box-shadow:0 5px 0 rgba(58,45,92,.25);-webkit-tap-highlight-color:transparent}
+#bJump{background:linear-gradient(135deg,#ffa8d2,var(--pink))}
+#bDive{grid-column:2;grid-row:1;justify-self:center;background:linear-gradient(135deg,#6fd6e8,var(--sea));width:72px!important;height:72px!important}
+#bJump{grid-column:2;grid-row:2}
+#btns button.down{transform:translateY(4px);box-shadow:0 1px 0 rgba(58,45,92,.25)}
+body.under #toast{background:linear-gradient(135deg,#fff,#e2f7ff)}
+@media (max-width:600px){#title{font-size:18px}#title small{display:none}#toast{font-size:17px}}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <div class="pill" id="shells"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3c4.5 0 8 3.6 8 8.2 0 1.6-.5 3.1-1.3 4.3L12 21l-6.7-5.5A7.9 7.9 0 0 1 4 11.2C4 6.6 7.5 3 12 3z" fill="#ffb3cf" stroke="#e66ea5" stroke-width="1.4"/><path d="M12 5v14M8.2 6.5 10.5 19M15.8 6.5 13.5 19M5.5 10l4.6 8.4M18.5 10l-4.6 8.4" stroke="#e66ea5" stroke-width="1.1" fill="none"/></svg><b id="count">0 / 8</b></div>
+  <div class="pill" id="form">Unicorn</div>
+</div>
+<div id="title">UniQuest<small>movement prototype</small></div>
+<div id="toast"></div>
+<div id="obj"></div>
+<div id="prompt"></div>
+<div id="dlg"><div id="dlgWho"></div><div id="dlgText"></div><small>tap · Space · E to continue</small></div>
+<div id="help">WASD / arrows: move · Space: jump · Shift: dive · E: horn · drag: look</div>
+<div id="stickZone"><div id="stickBase"><div id="stickKnob"></div></div></div>
+<div id="btns"><button id="bHorn" aria-label="Horn">Ping</button><button id="bDive" aria-label="Dive">Dive</button><button id="bJump" aria-label="Jump">Jump</button></div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>
