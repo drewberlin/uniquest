@@ -729,7 +729,7 @@ function animateModel(dt, t) {
   pivot.scale.set(1 + sq, 1 - sq * 0.6, 1 + sq);
   const run = Math.min(1, hs / 6);
   P.gallop += hs * dt * 1.6;
-  pivot.position.y = PIVOT_H + (P.mode === 'land' && P.onGround ? Math.abs(Math.sin(P.gallop)) * 0.09 * run : 0) + Math.sin(t * 2) * 0.012;
+  pivot.position.y = PIVOT_H + (P.mode === 'land' && P.onGround ? (0.5 - 0.5 * Math.cos(2 * P.gallop)) * 0.045 * run : 0) + Math.sin(t * 2) * 0.012;
   legs.forEach(l => {
     const r = P.mode === 'land' && !P.onGround ? (l.userData.front ? -0.9 : 0.6) : Math.sin(P.gallop + l.userData.off) * 0.65 * run;
     l.rotation.x = damp(l.rotation.x, r, 18, dt);
@@ -781,15 +781,20 @@ function updateTrees(dt, a, b) {
 
 /* ---------------- loop ---------------- */
 const clock = new THREE.Clock();
+const LZ = new THREE.Vector3(25, 45, 18).normalize(), LX = new THREE.Vector3(0, 1, 0).cross(LZ).normalize(), LY = new THREE.Vector3().crossVectors(LZ, LX);
+const TEXEL = 28 / 1024, _sp = new THREE.Vector3();
 const camTarget = new THREE.Vector3(), camWant = new THREE.Vector3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3();
-let camDrop = 0, wasUnder = false, found = 0, lastCtx = '';
+let camDrop = 0, camY = null, wasUnder = false, found = 0, lastCtx = '';
 camera.position.set(P.pos.x + Math.sin(cam.yaw) * 8, P.pos.y + 4, P.pos.z + Math.cos(cam.yaw) * 8);
 setFormLabel();
 $('count').textContent = `0 / ${shells.length}`;
 if (W.intro) W.intro(); else toast('Walk into the sea to become a unicorn mermaid!', 6);
 
-function frame() {
-  const dt = Math.min(clock.getDelta(), 0.1);
+let lastNow = -1;
+function frame(now) {
+  const dt = lastNow < 0 ? 1 / 60 : clamp((now - lastNow) / 1000, 0.001, 0.1);
+  lastNow = now;
+  clock.getDelta();
   const t = clock.elapsedTime;
   const inp = readInput();
   let jp = jumpQueued && !dlg.lines; jumpQueued = false;
@@ -850,7 +855,8 @@ function frame() {
   }
   const airH = (P.mode === 'leap' || (P.mode === 'land' && !P.onGround)) && H(P.pos.x, P.pos.z) < -0.05 ? Math.max(0, P.pos.y) : 0;
   camDrop = damp(camDrop, Math.min(airH * 0.3, 2), 6, dt);
-  camTarget.set(P.pos.x, P.pos.y + PIVOT_H + 0.35 - camDrop, P.pos.z);
+  camY = camY === null ? P.pos.y + PIVOT_H + 0.35 : damp(camY, P.pos.y + PIVOT_H + 0.35 - camDrop, 10, dt);
+  camTarget.set(P.pos.x, camY, P.pos.z);
   const cp = Math.cos(cam.pitch);
   camWant.set(camTarget.x + Math.sin(cam.yaw) * cp * cam.dist, camTarget.y + Math.sin(cam.pitch) * cam.dist, camTarget.z + Math.cos(cam.yaw) * cp * cam.dist);
   camWant.y = Math.max(camWant.y, H(camWant.x, camWant.z) + 0.6);
@@ -861,7 +867,8 @@ function frame() {
     camWant.copy(camTarget).addScaledVector(_ray.direction, dist);
     if (camera.position.distanceTo(camTarget) > dist + 0.5) camera.position.copy(camWant);
   }
-  camera.position.lerp(camWant, 1 - Math.exp(-9 * dt));
+  camera.position.x = camWant.x; camera.position.z = camWant.z;
+  camera.position.y = damp(camera.position.y, camWant.y, 9, dt);
   camera.position.y = Math.max(camera.position.y, H(camera.position.x, camera.position.z) + 0.5);
   camera.lookAt(camTarget);
   updateTrees(dt, camera.position, camTarget);
@@ -887,7 +894,11 @@ function frame() {
   }
   updateWater(t, P.pos.x, P.pos.z);
   sky.position.copy(camera.position);
-  sun.position.set(P.pos.x + 25, P.pos.y + 45, P.pos.z + 18); sun.target.position.copy(P.pos);
+  {
+    const a = Math.round(P.pos.dot(LX) / TEXEL) * TEXEL, b = Math.round(P.pos.dot(LY) / TEXEL) * TEXEL, c = P.pos.dot(LZ);
+    _sp.copy(LX).multiplyScalar(a).addScaledVector(LY, b).addScaledVector(LZ, c);
+    sun.target.position.copy(_sp); sun.position.copy(_sp).addScaledVector(LZ, 55);
+  }
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').classList.remove('on'); }
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -896,4 +907,4 @@ function resize() { const w = app.clientWidth, h = app.clientHeight; renderer.se
 addEventListener('resize', resize);
 requestAnimationFrame(frame);
 
-window.__uq = { P, H, G, W, shells, cam, trees, liftables, keys, dlg, get found() { return found; }, get carried() { return carried; }, advance, useHorn };
+window.__uq = { camera, P, H, G, W, shells, cam, trees, liftables, keys, dlg, get found() { return found; }, get carried() { return carried; }, advance, useHorn };
