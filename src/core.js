@@ -28,10 +28,12 @@ const PIVOT_H = 1.14;
 /* ---------------- renderer / scene ---------------- */
 const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+const TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+let pixelRatio = Math.min(window.devicePixelRatio || 1, TOUCH ? 1.5 : 2);
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(app.clientWidth, app.clientHeight);
 renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = TOUCH ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -452,7 +454,7 @@ scene.add(blob);
 /* ---------------- input ---------------- */
 const keys = {};
 let jumpQueued = false, hornQueued = false, tJump = false, tDive = false;
-const stick = { id: null, x: 0, y: 0, cx: 0, cy: 0 };
+const stick = { id: null, x: 0, y: 0, sx: 0, sy: 0, cx: 0, cy: 0 };
 addEventListener('keydown', (e) => {
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
   if (e.repeat) { keys[e.code] = true; return; }
@@ -469,7 +471,7 @@ document.body.classList.toggle('touch', isTouch);
 const zone = $('stickZone'), base = $('stickBase'), knob = $('stickKnob');
 zone.addEventListener('pointerdown', (e) => {
   if (stick.id !== null) return;
-  stick.id = e.pointerId; zone.setPointerCapture(e.pointerId);
+  stick.id = e.pointerId; try { zone.setPointerCapture(e.pointerId); } catch (_) {}
   const r = zone.getBoundingClientRect();
   stick.cx = e.clientX; stick.cy = e.clientY;
   base.style.left = (e.clientX - r.left) + 'px'; base.style.top = (e.clientY - r.top) + 'px'; base.classList.add('on');
@@ -484,7 +486,7 @@ zone.addEventListener('pointermove', (e) => {
 const endStick = (e) => { if (e.pointerId !== stick.id) return; stick.id = null; stick.x = stick.y = 0; knob.style.transform = ''; base.classList.remove('on'); };
 zone.addEventListener('pointerup', endStick); zone.addEventListener('pointercancel', endStick);
 function holdBtn(el, set) {
-  el.addEventListener('pointerdown', (e) => { e.preventDefault(); el.setPointerCapture(e.pointerId); set(true); el.classList.add('down'); });
+  el.addEventListener("pointerdown", (e) => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch (_) {} set(true); el.classList.add('down'); });
   const up = () => { set(false); el.classList.remove('down'); };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 }
@@ -494,7 +496,7 @@ holdBtn($('bHorn'), (v) => { if (v) { if (dlg.lines) advance(); else hornQueued 
 
 const cam = { yaw: 0, pitch: 0.32, dist: 8, lastDrag: -10 };
 const drags = new Map();
-renderer.domElement.addEventListener('pointerdown', (e) => { drags.set(e.pointerId, { x: e.clientX, y: e.clientY }); renderer.domElement.setPointerCapture(e.pointerId); });
+renderer.domElement.addEventListener('pointerdown', (e) => { drags.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { renderer.domElement.setPointerCapture(e.pointerId); } catch (_) {} });
 renderer.domElement.addEventListener('pointermove', (e) => {
   const d = drags.get(e.pointerId); if (!d) return;
   cam.yaw -= (e.clientX - d.x) * 0.006; cam.pitch = clamp(cam.pitch + (e.clientY - d.y) * 0.004, -0.35, 1.2);
@@ -505,10 +507,17 @@ renderer.domElement.addEventListener('pointerup', endDrag); renderer.domElement.
 renderer.domElement.addEventListener('wheel', (e) => { cam.dist = clamp(cam.dist + e.deltaY * 0.01, 4, 16); }, { passive: true });
 
 const latch = { on: false, a: 0, yaw: 0 };
+function smoothStick(dt) {
+  // touch moves arrive unevenly and wobble by a pixel or two; filter them so her heading (and the camera) stays steady
+  const l = Math.hypot(stick.x, stick.y);
+  const k = l < 0.12 ? 0 : (l - 0.12) / (0.88 * l);
+  stick.sx = damp(stick.sx, stick.x * k, 14, dt); stick.sy = damp(stick.sy, stick.y * k, 14, dt);
+  if (Math.abs(stick.sx) < 0.002 && Math.abs(stick.sy) < 0.002 && l === 0) stick.sx = stick.sy = 0;
+}
 function readInput() {
   if (dlg.lines) return { x: 0, z: 0, mag: 0, jump: false, dive: false };
-  let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick.x;
-  let iy = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + stick.y;
+  let ix = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick.sx;
+  let iy = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + stick.sy;
   const l = Math.hypot(ix, iy); if (l > 1) { ix /= l; iy /= l; }
   // keep the steering angle while the input direction holds, so the camera can swing without bending her path
   if (l < 0.15) latch.on = false;
@@ -784,18 +793,21 @@ const clock = new THREE.Clock();
 const LZ = new THREE.Vector3(25, 45, 18).normalize(), LX = new THREE.Vector3(0, 1, 0).cross(LZ).normalize(), LY = new THREE.Vector3().crossVectors(LZ, LX);
 const TEXEL = 28 / 1024, _sp = new THREE.Vector3();
 const camTarget = new THREE.Vector3(), camWant = new THREE.Vector3(), _ray = new THREE.Ray(), _hit = new THREE.Vector3();
-let camDrop = 0, camY = null, wasUnder = false, found = 0, lastCtx = '';
+let camDrop = 0, camY = null, camFace = P.facing, wasUnder = false, found = 0, lastCtx = '';
 camera.position.set(P.pos.x + Math.sin(cam.yaw) * 8, P.pos.y + 4, P.pos.z + Math.cos(cam.yaw) * 8);
 setFormLabel();
 $('count').textContent = `0 / ${shells.length}`;
 if (W.intro) W.intro(); else toast('Walk into the sea to become a unicorn mermaid!', 6);
 
 let lastNow = -1;
+const perf = { n: 0, sum: 0, show: false };
+$('title').addEventListener('pointerdown', () => { perf.show = !perf.show; $('fps').style.display = perf.show ? 'block' : 'none'; });
 function frame(now) {
   const dt = lastNow < 0 ? 1 / 60 : clamp((now - lastNow) / 1000, 0.001, 0.1);
   lastNow = now;
   clock.getDelta();
   const t = clock.elapsedTime;
+  smoothStick(dt);
   const inp = readInput();
   let jp = jumpQueued && !dlg.lines; jumpQueued = false;
   if (hornQueued && !dlg.lines) useHorn();
@@ -849,9 +861,11 @@ function frame(now) {
   // camera
   const moving = inp.mag > 0.1;
   const hsp = Math.hypot(P.vel.x, P.vel.z);
+  camFace = angDamp(camFace, P.facing, 4, dt);
   if (moving && hsp > 1 && t - cam.lastDrag > 1.5 && P.mode !== 'leap') {
-    const behind = P.facing + Math.PI;
-    cam.yaw = angDamp(cam.yaw, behind, lerp(2.2, 5, smooth(0.3, 2.0, Math.abs(wrapA(behind - cam.yaw)))), dt);
+    const behind = camFace + Math.PI, off = Math.abs(wrapA(behind - cam.yaw));
+    const rate = lerp(1.6, 5, smooth(0.3, 2.0, off)) * smooth(0.03, 0.15, off);
+    cam.yaw = angDamp(cam.yaw, behind, rate, dt);
   }
   const airH = (P.mode === 'leap' || (P.mode === 'land' && !P.onGround)) && H(P.pos.x, P.pos.z) < -0.05 ? Math.max(0, P.pos.y) : 0;
   camDrop = damp(camDrop, Math.min(airH * 0.3, 2), 6, dt);
@@ -898,6 +912,13 @@ function frame(now) {
     const a = Math.round(P.pos.dot(LX) / TEXEL) * TEXEL, b = Math.round(P.pos.dot(LY) / TEXEL) * TEXEL, c = P.pos.dot(LZ);
     _sp.copy(LX).multiplyScalar(a).addScaledVector(LY, b).addScaledVector(LZ, c);
     sun.target.position.copy(_sp); sun.position.copy(_sp).addScaledVector(LZ, 55);
+  }
+  perf.n++; perf.sum += dt;
+  if (perf.sum > 2) {
+    const avg = perf.sum / perf.n;
+    if (avg > 1 / 50 && pixelRatio > 1) { pixelRatio = Math.max(1, pixelRatio - 0.25); renderer.setPixelRatio(pixelRatio); resize(); }
+    if (perf.show) $('fps').textContent = `${Math.round(1 / avg)} fps · ${pixelRatio}x`;
+    perf.n = 0; perf.sum = 0;
   }
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) $('toast').classList.remove('on'); }
   renderer.render(scene, camera);
